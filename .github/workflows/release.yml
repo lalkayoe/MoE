@@ -1,0 +1,35 @@
+name: Publish MoE
+on:
+  push:
+    branches: [main]
+    paths: ['channel/update.json']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: moe-release
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the signed Windows installer
+        working-directory: channel
+        run: |
+          node <<'JS'
+          const fs=require('node:fs'), crypto=require('node:crypto');
+          const {version,sha256,signature}=JSON.parse(fs.readFileSync('update.json'));
+          if(!/^\d+\.\d+\.\d+$/.test(version)) throw Error('Invalid version');
+          const point=Buffer.from('BKjXLIfQC15+42gvg9n9r57iL8w2pKAkVxOoZGEjJYpwpkR4PWwVypHqexV3bTKpVpgzxiuQIVLrAPAXUmnytIw=','base64');
+          const key=crypto.createPublicKey({format:'jwk',key:{kty:'EC',crv:'P-256',x:point.subarray(1,33).toString('base64url'),y:point.subarray(33).toString('base64url')}});
+          if(!crypto.verify('sha256',Buffer.from('MoE/windows-x64/'+version+'/'+sha256),{key,dsaEncoding:'ieee-p1363'},Buffer.from(signature,'base64'))) throw Error('Bad signature');
+          if(crypto.createHash('sha256').update(fs.readFileSync('MoE-Setup.exe')).digest('hex')!==sha256) throw Error('Wrong installer');
+          fs.appendFileSync(process.env.GITHUB_ENV,'TAG=v'+version+'\n');
+          JS
+      - name: Publish stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: channel
+        run: |
+          gh release create "$TAG" MoE-Setup.exe MoE-Windows-x64.zip update.json --target "$GITHUB_SHA" --title "MoE $TAG 🐾" --notes-file notes.md --latest
